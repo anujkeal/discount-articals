@@ -29,7 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -41,7 +41,11 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.foundation.Image
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,6 +84,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BFScannerApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var repository by remember { mutableStateOf<DataRepository?>(null) }
     var loadingError by remember { mutableStateOf<String?>(null) }
     var searchMode by remember { mutableStateOf(false) }
@@ -89,7 +94,46 @@ private fun BFScannerApp() {
     var articleMode by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf(PrefixResult(emptyList(), 0)) }
 
+    var showDatasets by remember { mutableStateOf(false) }
+    var savedDatasets by remember { mutableStateOf<List<SavedDatasetMeta>>(emptyList()) }
+    var inbuiltEnabled by remember { mutableStateOf(DatasetStorage.isInbuiltEnabled(context)) }
+    var isImporting by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<ParsedSpreadsheet?>(null) }
+
+    fun refreshDatasetsAndRepo() {
+        savedDatasets = DatasetStorage.listDatasets(context)
+        inbuiltEnabled = DatasetStorage.isInbuiltEnabled(context)
+        scope.launch {
+            try {
+                repository = DataRepository.load(context)
+                loadingError = null
+            } catch (e: Exception) {
+                loadingError = e.message ?: "Unable to load discount data"
+            }
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importError = null
+            isImporting = true
+            scope.launch {
+                try {
+                    val parsed = withContext(Dispatchers.IO) { ExcelImporter.parseUri(context, uri) }
+                    pendingImport = parsed
+                } catch (e: Exception) {
+                    importError = e.message ?: "Could not read selected file"
+                } finally {
+                    isImporting = false
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
+        savedDatasets = DatasetStorage.listDatasets(context)
+        inbuiltEnabled = DatasetStorage.isInbuiltEnabled(context)
         try { repository = DataRepository.load(context) }
         catch (e: Exception) { loadingError = e.message ?: "Unable to load discount data" }
     }
@@ -101,27 +145,100 @@ private fun BFScannerApp() {
                  else lightColorScheme(primary = Green, background = Color(0xFFF6F6F4), surface = Color.White, onSurface = Color(0xFF1A1A1A), onSurfaceVariant = Color(0xFF70766F))
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            if (showDatasets) {
+                DatasetManagerDialog(
+                    datasets = savedDatasets,
+                    inbuiltEnabled = inbuiltEnabled,
+                    inbuiltCount = repository?.inbuiltCount ?: 0,
+                    totalLoaded = repository?.totalCount ?: 0,
+                    isBusy = isImporting,
+                    errorMessage = importError,
+                    onUploadClick = { filePicker.launch(arrayOf("*/*")) },
+                    onToggleInbuilt = { enabled ->
+                        DatasetStorage.setInbuiltEnabled(context, enabled)
+                        refreshDatasetsAndRepo()
+                    },
+                    onToggleDataset = { id, enabled ->
+                        DatasetStorage.setDatasetEnabled(context, id, enabled)
+                        refreshDatasetsAndRepo()
+                    },
+                    onDeleteDataset = { meta ->
+                        DatasetStorage.deleteDataset(context, meta.id)
+                        refreshDatasetsAndRepo()
+                    },
+                    onDismiss = { showDatasets = false; importError = null }
+                )
+            }
+
+            if (pendingImport != null) {
+                val parsed = pendingImport!!
+                ImportPreviewDialog(
+                    parsed = parsed,
+                    onConfirm = { finalMapping ->
+                        pendingImport = null
+                        isImporting = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val items = parsed.extractItems(finalMapping, parsed.fileName)
+                                    DatasetStorage.saveDataset(
+                                        context = context,
+                                        fileName = parsed.fileName,
+                                        sheetName = parsed.sheetName,
+                                        columnSummary = finalMapping.summary(),
+                                        items = items
+                                    )
+                                }
+                                refreshDatasetsAndRepo()
+                            } catch (e: Exception) {
+                                importError = e.message ?: "Failed to save dataset"
+                            } finally {
+                                isImporting = false
+                            }
+                        }
+                    },
+                    onCancel = { pendingImport = null }
+                )
+            }
+
             when {
                 repository == null && loadingError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                     Text("Loading data…", Modifier.padding(top = 76.dp))
                 }
                 loadingError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Could not load discounts.json\n$loadingError", color = Red)
+                    Text("Could not load data\n$loadingError", color = Red)
                 }
                 searchMode -> SearchScreen(query, { query = it }, articleMode, { articleMode = it }, matches,
-                    onBack = { searchMode = false }, onPick = { latest = it; scannedValue = it.ean; searchMode = false })
-                else -> CameraScreen(latest, scannedValue, onResult = { code ->
-                    scannedValue = code
-                    latest = repository?.exact(code) ?: DiscountItem(DataRepository.normalize(code), "", -1, "Product not found")
-                }, onSearch = { searchMode = true })
+                    onBack = { searchMode = false }, onPick = { latest = it; scannedValue = it.ean.ifBlank { it.article }; searchMode = false })
+                else -> CameraScreen(
+                    item = latest,
+                    scannedValue = scannedValue,
+                    activeCount = repository?.totalCount ?: 0,
+                    uploadedCount = repository?.uploadedCount ?: 0,
+                    onResult = { code ->
+                        scannedValue = code
+                        latest = repository?.exact(code)
+                            ?: DiscountItem(DataRepository.normalize(code), "", -1, "Product not found", isFound = false)
+                    },
+                    onSearch = { searchMode = true },
+                    onOpenDatasets = { showDatasets = true }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CameraScreen(item: DiscountItem?, scannedValue: String, onResult: (String) -> Unit, onSearch: () -> Unit) {
+private fun CameraScreen(
+    item: DiscountItem?,
+    scannedValue: String,
+    activeCount: Int,
+    uploadedCount: Int,
+    onResult: (String) -> Unit,
+    onSearch: () -> Unit,
+    onOpenDatasets: () -> Unit
+) {
     val context = LocalContext.current
     var permission by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
@@ -153,15 +270,23 @@ private fun CameraScreen(item: DiscountItem?, scannedValue: String, onResult: (S
             Image(painterResource(id = R.drawable.ic_launcher), contentDescription = "BF Discount Scanner logo", modifier = Modifier.size(54.dp))
             Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(54.dp).background(Color(0xFF555555)))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                Text("BF Discount Scanner", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text("Black Friday • Offline lookup", color = Color(0xFFB8B8B8), fontSize = 12.sp, maxLines = 1)
+                Text("BF Discount Scanner", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    if (uploadedCount > 0) "$activeCount items • $uploadedCount from Excel"
+                    else "$activeCount items • Offline lookup",
+                    color = Color(0xFFB8B8B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
-            IconButton(onClick = { showHistory = true }, modifier = Modifier.size(52.dp).background(Color(0xFF111111), RoundedCornerShape(15.dp))) {
-                Icon(Icons.Default.History, contentDescription = "Recent scans", tint = Color.White, modifier = Modifier.size(27.dp))
+            IconButton(onClick = onOpenDatasets, modifier = Modifier.size(46.dp).background(Color(0xFF111111), RoundedCornerShape(14.dp))) {
+                Icon(Icons.Default.UploadFile, contentDescription = "Upload Excel data", tint = Color.White, modifier = Modifier.size(24.dp))
             }
-            Spacer(Modifier.width(10.dp))
-            IconButton(onClick = onSearch, modifier = Modifier.size(52.dp).background(Color(0xFFFF101B), RoundedCornerShape(15.dp))) {
-                Icon(Icons.Default.Search, contentDescription = "Search products", tint = Color.White, modifier = Modifier.size(29.dp))
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = { showHistory = true }, modifier = Modifier.size(46.dp).background(Color(0xFF111111), RoundedCornerShape(14.dp))) {
+                Icon(Icons.Default.History, contentDescription = "Recent scans", tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onSearch, modifier = Modifier.size(46.dp).background(Color(0xFFFF101B), RoundedCornerShape(14.dp))) {
+                Icon(Icons.Default.Search, contentDescription = "Search products", tint = Color.White, modifier = Modifier.size(25.dp))
             }
         }
 
@@ -206,20 +331,25 @@ private fun CameraScreen(item: DiscountItem?, scannedValue: String, onResult: (S
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
                 Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(Color(0xFF555555)))
                 Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                    val headline = when {
+                        item == null -> "Scan a product barcode"
+                        !item.isFound -> "Product not found"
+                        item.hasDiscount && item.price.isNotBlank() -> "${item.discount} • ${item.price}"
+                        item.hasDiscount -> "${item.discount} discount found"
+                        item.price.isNotBlank() -> "Price: ${item.price}"
+                        else -> "Product found"
+                    }
+                    val subline = when {
+                        item == null -> "Get price and discount details."
+                        item.isFound && item.name.isNotBlank() -> item.name
+                        else -> scannedValue
+                    }
                     Text(
-                        when {
-                            item == null -> "Scan a product barcode"
-                            item.hasDiscount -> item.discount + " discount found"
-                            else -> "No discount"
-                        },
-                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        headline,
+                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        when {
-                            item == null -> "Get price and discount details."
-                            item.name.isNotBlank() && item.hasDiscount -> item.name
-                            else -> scannedValue
-                        },
+                        subline,
                         color = Color(0xFFBDBDBD), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -348,10 +478,10 @@ private fun SearchScreen(
         }
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
-            value = query, onValueChange = { onQuery(it.filter(Char::isDigit)) }, modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Enter first 3+ digits") }, singleLine = true,
+            value = query, onValueChange = { onQuery(it) }, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Enter 3+ digits or product name") }, singleLine = true,
             textStyle = MaterialTheme.typography.titleLarge,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, contentDescription = "Clear search") } },
             shape = RoundedCornerShape(18.dp)
         )
@@ -369,11 +499,14 @@ private fun SearchScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-        if (query.length < 3) Text("Type at least 3 digits to search", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        else Text("${result.total} items start with " + query, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        if (query.isBlank() || (!query.any(Char::isLetter) && DataRepository.normalize(query).length < 3)) {
+            Text("Type at least 3 digits (or 2+ letters for name)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        } else {
+            Text("${result.total} items match \"$query\"", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-            items(result.items, key = { it.ean + "-" + it.article + "-" + it.name }) { item -> SearchResultRow(item) { onPick(item) } }
+            itemsIndexed(result.items, key = { idx, it -> "$idx-${it.ean}-${it.article}-${it.name}" }) { _, item -> SearchResultRow(item) { onPick(item) } }
         }
     }
 }
@@ -382,15 +515,22 @@ private fun SearchScreen(
 private fun SearchResultRow(item: DiscountItem, onClick: () -> Unit) {
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Surface(shape = RoundedCornerShape(10.dp), color = if (item.hasDiscount) Green.copy(alpha = 0.11f) else Red.copy(alpha = 0.10f)) {
+            Surface(shape = RoundedCornerShape(10.dp), color = if (item.hasDiscount) Green.copy(alpha = 0.11f) else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Red.copy(alpha = 0.10f)) {
                 Text(item.discount, Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    color = if (item.hasDiscount) Green else Red, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    color = if (item.hasDiscount) Green else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary else Red,
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             Column(Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text("EAN  " + item.ean, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("ARTICLE  " + item.article, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val details = buildList {
+                    if (item.ean.isNotBlank()) add("EAN ${item.ean}")
+                    if (item.article.isNotBlank()) add("ART ${item.article}")
+                    if (item.hasDiscount && item.price.isNotBlank()) add(item.price)
+                }.joinToString("  •  ")
+                if (details.isNotBlank()) {
+                    Text(details, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
