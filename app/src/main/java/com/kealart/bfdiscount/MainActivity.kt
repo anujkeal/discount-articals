@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.foundation.Image
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import android.widget.Toast
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -231,6 +233,36 @@ private fun CameraScreen(
     var permission by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
+    var readingGallery by remember { mutableStateOf(false) }
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            readingGallery = true
+            val options = BarcodeScannerOptions.Builder().setBarcodeFormats(
+                Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A,
+                Barcode.FORMAT_UPC_E, Barcode.FORMAT_CODE_128
+            ).build()
+            val scanner = BarcodeScanning.getClient(options)
+            try {
+                scanner.process(InputImage.fromFilePath(context, uri))
+                    .addOnSuccessListener { codes ->
+                        val value = codes.firstNotNullOfOrNull { it.rawValue?.takeIf(String::isNotBlank) }
+                        if (value != null) onResult(value)
+                        else Toast.makeText(context, "No supported barcode found in this photo", Toast.LENGTH_LONG).show()
+                    }
+                    .addOnFailureListener {
+                        Toast.makeText(context, "Could not scan this photo. Try a clearer image.", Toast.LENGTH_LONG).show()
+                    }
+                    .addOnCompleteListener {
+                        readingGallery = false
+                        scanner.close()
+                    }
+            } catch (_: Exception) {
+                readingGallery = false
+                scanner.close()
+                Toast.makeText(context, "Unable to open selected photo", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permission = it; denied = !it }
 
     Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -270,12 +302,31 @@ private fun CameraScreen(
                     }
                 }, torchOn, Modifier.fillMaxSize())
                 ScanGuide(Modifier.fillMaxSize())
-                IconButton(
-                    onClick = { torchOn = !torchOn },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp)
-                        .size(58.dp).background(Color(0xCC080808), CircleShape)
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, contentDescription = "Toggle flashlight", tint = Color.White, modifier = Modifier.size(27.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = { torchOn = !torchOn },
+                            modifier = Modifier.size(58.dp).background(if (torchOn) Color.White else Color(0xCC252525), CircleShape)
+                        ) {
+                            Icon(if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, contentDescription = "Toggle flashlight", tint = if (torchOn) Color.Black else Color.White, modifier = Modifier.size(27.dp))
+                        }
+                        Text("Torch", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = { galleryPicker.launch("image/*") },
+                            enabled = !readingGallery,
+                            modifier = Modifier.size(58.dp).background(Color(0xCC252525), CircleShape)
+                        ) {
+                            if (readingGallery) CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+                            else Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan barcode from gallery", tint = Color.White, modifier = Modifier.size(27.dp))
+                        }
+                        Text(if (readingGallery) "Reading…" else "Gallery", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                    }
                 }
             } else {
                 Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
