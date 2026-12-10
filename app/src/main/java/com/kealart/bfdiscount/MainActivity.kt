@@ -1,9 +1,12 @@
 package com.kealart.bfdiscount
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -12,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -101,6 +105,75 @@ private fun BFScannerApp() {
     var importError by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<ParsedSpreadsheet?>(null) }
 
+    var readingGallery by remember { mutableStateOf(false) }
+    var galleryError by remember { mutableStateOf<String?>(null) }
+    var pendingPhotoCandidates by remember { mutableStateOf<List<String>?>(null) }
+
+    fun applyScannedCandidates(candidates: List<String>, repo: DataRepository?) {
+        val matchedCode = if (repo != null) {
+            candidates.firstOrNull { repo.exact(it) != null } ?: candidates.first()
+        } else {
+            candidates.first()
+        }
+        scannedValue = matchedCode
+        latest = repo?.exact(matchedCode)
+            ?: DiscountItem(DataRepository.normalize(matchedCode), "", -1, "Product not found", isFound = false)
+        galleryError = null
+    }
+
+    fun handlePhotoSelection(uri: Uri?) {
+        if (uri == null) return
+        readingGallery = true
+        galleryError = null
+        scope.launch {
+            try {
+                when (val scanResult = PhotoBarcodeScanner.scanUri(context, uri)) {
+                    is PhotoScanResult.Found -> {
+                        val repo = repository
+                        if (repo != null) {
+                            applyScannedCandidates(scanResult.candidates, repo)
+                            triggerScanFeedback(context)
+                        } else {
+                            pendingPhotoCandidates = scanResult.candidates
+                        }
+                    }
+                    PhotoScanResult.NoBarcodeFound -> {
+                        val msg = "No barcode found in this photo. Try cropping closer or taking a clearer shot."
+                        galleryError = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                    is PhotoScanResult.UnreadableImage -> {
+                        galleryError = scanResult.message
+                        Toast.makeText(context, scanResult.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } finally {
+                readingGallery = false
+            }
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        handlePhotoSelection(uri)
+    }
+    val fallbackImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        handlePhotoSelection(uri)
+    }
+    fun launchPhotoPicker() {
+        if (readingGallery) return
+        try {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                fallbackImagePicker.launch("image/*")
+            } catch (_: ActivityNotFoundException) {
+                val msg = "No gallery or file picker found on this device."
+                galleryError = msg
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun refreshDatasetsAndRepo() {
         savedDatasets = DatasetStorage.listDatasets(context)
         scope.launch {
@@ -134,6 +207,15 @@ private fun BFScannerApp() {
         savedDatasets = DatasetStorage.listDatasets(context)
         try { repository = DataRepository.load(context) }
         catch (e: Exception) { loadingError = e.message ?: "Unable to load saved data" }
+    }
+    LaunchedEffect(pendingPhotoCandidates, repository) {
+        val candidates = pendingPhotoCandidates
+        val repo = repository
+        if (candidates != null && repo != null) {
+            pendingPhotoCandidates = null
+            applyScannedCandidates(candidates, repo)
+            triggerScanFeedback(context)
+        }
     }
     LaunchedEffect(query, articleMode, repository) {
         repository?.let { matches = it.prefix(query, articleMode) }
@@ -207,11 +289,15 @@ private fun BFScannerApp() {
                     item = latest,
                     scannedValue = scannedValue,
                     activeCount = repository?.totalCount ?: 0,
+                    readingGallery = readingGallery,
+                    galleryError = galleryError,
                     onResult = { code ->
+                        galleryError = null
                         scannedValue = code
                         latest = repository?.exact(code)
                             ?: DiscountItem(DataRepository.normalize(code), "", -1, "Product not found", isFound = false)
                     },
+                    onPickPhoto = ::launchPhotoPicker,
                     onSearch = { searchMode = true },
                     onOpenDatasets = { showDatasets = true }
                 )
@@ -225,7 +311,10 @@ private fun CameraScreen(
     item: DiscountItem?,
     scannedValue: String,
     activeCount: Int,
+    readingGallery: Boolean,
+    galleryError: String?,
     onResult: (String) -> Unit,
+    onPickPhoto: () -> Unit,
     onSearch: () -> Unit,
     onOpenDatasets: () -> Unit
 ) {
@@ -233,36 +322,6 @@ private fun CameraScreen(
     var permission by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
-    var readingGallery by remember { mutableStateOf(false) }
-    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            readingGallery = true
-            val options = BarcodeScannerOptions.Builder().setBarcodeFormats(
-                Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A,
-                Barcode.FORMAT_UPC_E, Barcode.FORMAT_CODE_128
-            ).build()
-            val scanner = BarcodeScanning.getClient(options)
-            try {
-                scanner.process(InputImage.fromFilePath(context, uri))
-                    .addOnSuccessListener { codes ->
-                        val value = codes.firstNotNullOfOrNull { it.rawValue?.takeIf(String::isNotBlank) }
-                        if (value != null) onResult(value)
-                        else Toast.makeText(context, "No supported barcode found in this photo", Toast.LENGTH_LONG).show()
-                    }
-                    .addOnFailureListener {
-                        Toast.makeText(context, "Could not scan this photo. Try a clearer image.", Toast.LENGTH_LONG).show()
-                    }
-                    .addOnCompleteListener {
-                        readingGallery = false
-                        scanner.close()
-                    }
-            } catch (_: Exception) {
-                readingGallery = false
-                scanner.close()
-                Toast.makeText(context, "Unable to open selected photo", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permission = it; denied = !it }
 
     Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -292,13 +351,9 @@ private fun CameraScreen(
         Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
             if (permission) {
                 CameraPreview(onBarcode = { raw ->
-                    onResult(raw)
-                    runCatching {
-                        val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
-                            (context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-                        else @Suppress("DEPRECATION") (context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as Vibrator)
-                        if (android.os.Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(65, VibrationEffect.DEFAULT_AMPLITUDE)) else vibrator.vibrate(65)
-                        ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70).apply { startTone(ToneGenerator.TONE_PROP_BEEP, 70) }
+                    if (!readingGallery) {
+                        onResult(raw)
+                        triggerScanFeedback(context)
                     }
                 }, torchOn, Modifier.fillMaxSize())
                 ScanGuide(Modifier.fillMaxSize())
@@ -318,7 +373,7 @@ private fun CameraScreen(
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
-                            onClick = { galleryPicker.launch("image/*") },
+                            onClick = onPickPhoto,
                             enabled = !readingGallery,
                             modifier = Modifier.size(58.dp).background(Color(0xCC252525), CircleShape)
                         ) {
@@ -331,8 +386,23 @@ private fun CameraScreen(
             } else {
                 Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Camera access required", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                    Text("Allow camera access to scan product barcodes. Scanning works offline.", color = Color(0xFFBFC6C0))
+                    Text("Allow camera access to scan live, or upload a barcode photo from your gallery.", color = Color(0xFFBFC6C0))
                     Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text(if (denied) "Grant camera permission" else "Enable camera") }
+                    OutlinedButton(
+                        onClick = onPickPhoto,
+                        enabled = !readingGallery,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    ) {
+                        if (readingGallery) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Reading photo…")
+                        } else {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Upload barcode photo")
+                        }
+                    }
                 }
             }
         }
@@ -348,17 +418,23 @@ private fun CameraScreen(
                 Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(Color(0xFF555555)))
                 Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                     val headline = when {
+                        readingGallery -> "Scanning photo…"
+                        !galleryError.isNullOrBlank() -> "No barcode found"
+                        activeCount == 0 && scannedValue.isNotBlank() -> "Barcode: $scannedValue"
                         activeCount == 0 -> "No Excel data uploaded"
-                        item == null -> "Scan a product barcode"
+                        item == null -> "Scan or upload a barcode"
                         !item.isFound -> "Product not found"
                         item.hasDiscount && item.price.isNotBlank() -> "${item.discount} • ${item.price}"
-                        item.hasDiscount -> "${item.discount} discount found"
-                        item.price.isNotBlank() -> "Price: ${item.price}"
-                        else -> "Product found"
+                        item.hasDiscount -> "${item.discount} discount"
+                        item.price.isNotBlank() -> "No discount • ${item.price}"
+                        else -> "No discount"
                     }
                     val subline = when {
+                        readingGallery -> "Reading barcode from selected photo…"
+                        !galleryError.isNullOrBlank() -> galleryError.orEmpty()
+                        activeCount == 0 && scannedValue.isNotBlank() -> "Tap the upload icon above to load an Excel/CSV file."
                         activeCount == 0 -> "Tap the upload icon above to load an Excel/CSV file."
-                        item == null -> "Get price and discount details."
+                        item == null -> "Use the camera or Gallery button to check discount."
                         item.isFound && item.name.isNotBlank() -> item.name
                         else -> scannedValue
                     }
@@ -414,24 +490,41 @@ private fun ScanGuide(modifier: Modifier = Modifier) {
 private fun CameraPreview(onBarcode: (String) -> Unit, torchOn: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnBarcode by rememberUpdatedState(onBarcode)
     val lastScanAt = remember { AtomicLong(0L) }
     val lastValue = remember { mutableStateOf("") }
     val cameraState = remember { mutableStateOf<Camera?>(null) }
+    val providerState = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val analysisState = remember { mutableStateOf<ImageAnalysis?>(null) }
+    val scanner = remember {
+        val options = BarcodeScannerOptions.Builder().setBarcodeFormats(
+            Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A,
+            Barcode.FORMAT_UPC_E, Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_ITF
+        ).build()
+        BarcodeScanning.getClient(options)
+    }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { analysisState.value?.clearAnalyzer() }
+            runCatching { providerState.value?.unbindAll() }
+            runCatching { executor.execute { runCatching { scanner.close() } } }
+            executor.shutdown()
+        }
+    }
+
     LaunchedEffect(torchOn) { cameraState.value?.cameraControl?.enableTorch(torchOn) }
     AndroidView(modifier = modifier, factory = { ctx ->
         val view = PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             val provider = future.get()
+            providerState.value = provider
             val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-            val options = BarcodeScannerOptions.Builder().setBarcodeFormats(
-                Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A,
-                Barcode.FORMAT_UPC_E, Barcode.FORMAT_CODE_128
-            ).build()
-            val scanner = BarcodeScanning.getClient(options)
-            val executor = Executors.newSingleThreadExecutor()
             val analysis = ImageAnalysis.Builder().setTargetResolution(android.util.Size(1280, 720))
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            analysisState.value = analysis
             analysis.setAnalyzer(executor) { proxy ->
                 val media = proxy.image
                 if (media == null) { proxy.close(); return@setAnalyzer }
@@ -443,7 +536,7 @@ private fun CameraPreview(onBarcode: (String) -> Unit, torchOn: Boolean, modifie
                             if (value != lastValue.value || now - lastScanAt.get() > 1500L) {
                                 lastValue.value = value
                                 lastScanAt.set(now)
-                                view.post { onBarcode(value) }
+                                view.post { currentOnBarcode(value) }
                             }
                         }
                     }.addOnCompleteListener { proxy.close() }
@@ -453,6 +546,16 @@ private fun CameraPreview(onBarcode: (String) -> Unit, torchOn: Boolean, modifie
         }, ContextCompat.getMainExecutor(ctx))
         view
     })
+}
+
+private fun triggerScanFeedback(context: Context) {
+    runCatching {
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+        if (android.os.Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(65, VibrationEffect.DEFAULT_AMPLITUDE)) else vibrator.vibrate(65)
+        ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70).apply { startTone(ToneGenerator.TONE_PROP_BEEP, 70) }
+    }
 }
 
 @Composable
