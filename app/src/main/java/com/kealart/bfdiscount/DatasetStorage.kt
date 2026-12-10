@@ -17,8 +17,6 @@ data class SavedDatasetMeta(
 )
 
 object DatasetStorage {
-    private const val PREFS_NAME = "bf_dataset_prefs"
-    private const val KEY_INBUILT_ENABLED = "inbuilt_enabled"
     private const val DIR_NAME = "datasets"
     private const val INDEX_FILE = "index.json"
 
@@ -27,15 +25,6 @@ object DatasetStorage {
 
     private fun indexFile(context: Context): File = File(dir(context), INDEX_FILE)
     private fun dataFile(context: Context, id: String): File = File(dir(context), "$id.json")
-
-    fun isInbuiltEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_INBUILT_ENABLED, true)
-
-    fun setInbuiltEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_INBUILT_ENABLED, enabled).apply()
-    }
 
     fun listDatasets(context: Context): List<SavedDatasetMeta> {
         val file = indexFile(context)

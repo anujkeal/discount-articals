@@ -96,20 +96,18 @@ private fun BFScannerApp() {
 
     var showDatasets by remember { mutableStateOf(false) }
     var savedDatasets by remember { mutableStateOf<List<SavedDatasetMeta>>(emptyList()) }
-    var inbuiltEnabled by remember { mutableStateOf(DatasetStorage.isInbuiltEnabled(context)) }
     var isImporting by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<ParsedSpreadsheet?>(null) }
 
     fun refreshDatasetsAndRepo() {
         savedDatasets = DatasetStorage.listDatasets(context)
-        inbuiltEnabled = DatasetStorage.isInbuiltEnabled(context)
         scope.launch {
             try {
                 repository = DataRepository.load(context)
                 loadingError = null
             } catch (e: Exception) {
-                loadingError = e.message ?: "Unable to load discount data"
+                loadingError = e.message ?: "Unable to load saved data"
             }
         }
     }
@@ -133,9 +131,8 @@ private fun BFScannerApp() {
 
     LaunchedEffect(Unit) {
         savedDatasets = DatasetStorage.listDatasets(context)
-        inbuiltEnabled = DatasetStorage.isInbuiltEnabled(context)
         try { repository = DataRepository.load(context) }
-        catch (e: Exception) { loadingError = e.message ?: "Unable to load discount data" }
+        catch (e: Exception) { loadingError = e.message ?: "Unable to load saved data" }
     }
     LaunchedEffect(query, articleMode, repository) {
         repository?.let { matches = it.prefix(query, articleMode) }
@@ -148,16 +145,10 @@ private fun BFScannerApp() {
             if (showDatasets) {
                 DatasetManagerDialog(
                     datasets = savedDatasets,
-                    inbuiltEnabled = inbuiltEnabled,
-                    inbuiltCount = repository?.inbuiltCount ?: 0,
                     totalLoaded = repository?.totalCount ?: 0,
                     isBusy = isImporting,
                     errorMessage = importError,
                     onUploadClick = { filePicker.launch(arrayOf("*/*")) },
-                    onToggleInbuilt = { enabled ->
-                        DatasetStorage.setInbuiltEnabled(context, enabled)
-                        refreshDatasetsAndRepo()
-                    },
                     onToggleDataset = { id, enabled ->
                         DatasetStorage.setDatasetEnabled(context, id, enabled)
                         refreshDatasetsAndRepo()
@@ -215,7 +206,6 @@ private fun BFScannerApp() {
                     item = latest,
                     scannedValue = scannedValue,
                     activeCount = repository?.totalCount ?: 0,
-                    uploadedCount = repository?.uploadedCount ?: 0,
                     onResult = { code ->
                         scannedValue = code
                         latest = repository?.exact(code)
@@ -234,7 +224,6 @@ private fun CameraScreen(
     item: DiscountItem?,
     scannedValue: String,
     activeCount: Int,
-    uploadedCount: Int,
     onResult: (String) -> Unit,
     onSearch: () -> Unit,
     onOpenDatasets: () -> Unit
@@ -272,8 +261,8 @@ private fun CameraScreen(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Text("BF Discount Scanner", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    if (uploadedCount > 0) "$activeCount items • $uploadedCount from Excel"
-                    else "$activeCount items • Offline lookup",
+                    if (activeCount > 0) "$activeCount items • Excel/CSV lookup"
+                    else "No Excel data • Tap upload to add",
                     color = Color(0xFFB8B8B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -332,6 +321,7 @@ private fun CameraScreen(
                 Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(Color(0xFF555555)))
                 Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                     val headline = when {
+                        activeCount == 0 -> "No Excel data uploaded"
                         item == null -> "Scan a product barcode"
                         !item.isFound -> "Product not found"
                         item.hasDiscount && item.price.isNotBlank() -> "${item.discount} • ${item.price}"
@@ -340,6 +330,7 @@ private fun CameraScreen(
                         else -> "Product found"
                     }
                     val subline = when {
+                        activeCount == 0 -> "Tap the upload icon above to load an Excel/CSV file."
                         item == null -> "Get price and discount details."
                         item.isFound && item.name.isNotBlank() -> item.name
                         else -> scannedValue

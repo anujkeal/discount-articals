@@ -3,7 +3,6 @@ package com.kealart.bfdiscount
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.util.Locale
 
 data class DiscountItem(
@@ -13,7 +12,7 @@ data class DiscountItem(
     val name: String,
     val price: String = "",
     val discountText: String = "",
-    val sourceLabel: String = "Inbuilt",
+    val sourceLabel: String = "",
     val isFound: Boolean = true
 ) {
     val discount: String
@@ -42,9 +41,7 @@ class DataRepository private constructor(
     private val byArticle: HashMap<String, DiscountItem>,
     private val eanSorted: List<Pair<String, DiscountItem>>,
     private val articleSorted: List<Pair<String, DiscountItem>>,
-    private val allItems: List<DiscountItem>,
-    val inbuiltCount: Int,
-    val uploadedCount: Int
+    private val allItems: List<DiscountItem>
 ) {
     val totalCount: Int get() = allItems.size
 
@@ -100,12 +97,12 @@ class DataRepository private constructor(
             value.filter(Char::isDigit).trimStart('0').ifEmpty { "0" }
 
         suspend fun load(context: Context): DataRepository = withContext(Dispatchers.IO) {
-            val eanMap = HashMap<String, DiscountItem>(32768)
-            val articleMap = HashMap<String, DiscountItem>(32768)
-            val allList = ArrayList<DiscountItem>(32768)
-
-            // 1. Load saved user-uploaded Excel/CSV datasets first (takes priority on collisions)
             val uploadedItems = DatasetStorage.loadEnabledItems(context)
+            val capacity = (uploadedItems.size * 2).coerceAtLeast(16)
+            val eanMap = HashMap<String, DiscountItem>(capacity)
+            val articleMap = HashMap<String, DiscountItem>(capacity)
+            val allList = ArrayList<DiscountItem>(uploadedItems.size)
+
             for (item in uploadedItems) {
                 val ean = normalize(item.ean)
                 val article = normalize(item.article)
@@ -118,31 +115,6 @@ class DataRepository private constructor(
                 if (article != "0") articleMap.putIfAbsent(article, normalizedItem)
             }
 
-            // 2. Load inbuilt discounts.json if enabled
-            var inbuiltCount = 0
-            if (DatasetStorage.isInbuiltEnabled(context)) {
-                val root = JSONObject(
-                    context.assets.open("discounts.json").bufferedReader().use { it.readText() }
-                )
-                val rows = root.getJSONArray("rows")
-                inbuiltCount = rows.length()
-                for (i in 0 until rows.length()) {
-                    val row = rows.getJSONArray(i)
-                    val ean = normalize(row.optString(0))
-                    val article = normalize(row.optString(1))
-                    val item = DiscountItem(
-                        ean = if (ean == "0") "" else ean,
-                        article = if (article == "0") "" else article,
-                        codeIndex = row.optInt(2, -1),
-                        name = row.optString(3),
-                        sourceLabel = "Inbuilt"
-                    )
-                    allList.add(item)
-                    if (ean != "0") eanMap.putIfAbsent(ean, item)
-                    if (article != "0") articleMap.putIfAbsent(article, item)
-                }
-            }
-
             val eanSorted = eanMap.entries.map { it.key to it.value }.sortedBy { it.first }
             val articleSorted = articleMap.entries.map { it.key to it.value }.sortedBy { it.first }
             DataRepository(
@@ -150,9 +122,7 @@ class DataRepository private constructor(
                 byArticle = articleMap,
                 eanSorted = eanSorted,
                 articleSorted = articleSorted,
-                allItems = allList,
-                inbuiltCount = inbuiltCount,
-                uploadedCount = uploadedItems.size
+                allItems = allList
             )
         }
     }

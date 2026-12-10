@@ -25,13 +25,10 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun DatasetManagerDialog(
     datasets: List<SavedDatasetMeta>,
-    inbuiltEnabled: Boolean,
-    inbuiltCount: Int,
     totalLoaded: Int,
     isBusy: Boolean,
     errorMessage: String?,
     onUploadClick: () -> Unit,
-    onToggleInbuilt: (Boolean) -> Unit,
     onToggleDataset: (String, Boolean) -> Unit,
     onDeleteDataset: (SavedDatasetMeta) -> Unit,
     onDismiss: () -> Unit
@@ -116,33 +113,10 @@ fun DatasetManagerDialog(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Inbuilt Black Friday Data", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(
-                                        if (inbuiltEnabled) "$inbuiltCount items • Built-in" else "Disabled",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(checked = inbuiltEnabled, onCheckedChange = onToggleInbuilt)
-                            }
-                        }
-                    }
-
                     if (datasets.isEmpty()) {
                         item {
                             Text(
-                                "No uploaded Excel files yet. Uploaded files are saved on your device until you delete them.",
+                                "No uploaded Excel/CSV files yet. Upload a file to start scanning — your data stays saved on this device until you delete it.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 8.dp)
