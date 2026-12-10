@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.foundation.Image
 import kotlinx.coroutines.Dispatchers
@@ -232,24 +231,7 @@ private fun CameraScreen(
     var permission by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
-    val recentScans = remember { mutableStateListOf<String>() }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permission = it; denied = !it }
-
-    if (showHistory) {
-        AlertDialog(
-            onDismissRequest = { showHistory = false },
-            title = { Text("Recent scans", fontWeight = FontWeight.Bold) },
-            text = {
-                if (recentScans.isEmpty()) Text("Scanned products will appear here.")
-                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    recentScans.take(8).forEach { value -> Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showHistory = false }) { Text("Close") } },
-            dismissButton = { if (recentScans.isNotEmpty()) TextButton(onClick = { recentScans.clear() }) { Text("Clear") } }
-        )
-    }
 
     Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -270,10 +252,6 @@ private fun CameraScreen(
                 Icon(Icons.Default.UploadFile, contentDescription = "Upload Excel data", tint = Color.White, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { showHistory = true }, modifier = Modifier.size(46.dp).background(Color(0xFF111111), RoundedCornerShape(14.dp))) {
-                Icon(Icons.Default.History, contentDescription = "Recent scans", tint = Color.White, modifier = Modifier.size(24.dp))
-            }
-            Spacer(Modifier.width(8.dp))
             IconButton(onClick = onSearch, modifier = Modifier.size(46.dp).background(Color(0xFFFF101B), RoundedCornerShape(14.dp))) {
                 Icon(Icons.Default.Search, contentDescription = "Search products", tint = Color.White, modifier = Modifier.size(25.dp))
             }
@@ -283,8 +261,6 @@ private fun CameraScreen(
             if (permission) {
                 CameraPreview(onBarcode = { raw ->
                     onResult(raw)
-                    if (recentScans.firstOrNull() != raw) recentScans.add(0, raw)
-                    while (recentScans.size > 20) recentScans.removeAt(recentScans.lastIndex)
                     runCatching {
                         val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
                             (context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
