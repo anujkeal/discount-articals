@@ -85,7 +85,7 @@ private val MidnightDivider = Color(0xFF2E4360)
 private val MidnightBorder = Color(0xFF7FA6CF)
 private val CoolTextSecondary = Color(0xFFB3C5D9)
 private val DiscountTeal = Color(0xFF0E7C66)
-private val SoftCoral = Color(0xFFD1605A)
+private val SoftAmber = Color(0xFFB7791F)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -239,7 +239,7 @@ private fun BFScannerApp() {
         surfaceVariant = Color(0xFF1D304D),
         onSurface = Color(0xFFEAF2FA),
         onSurfaceVariant = Color(0xFFA4BAD1),
-        error = Color(0xFFF08A8A)
+        error = Color(0xFFE6B465)
     ) else lightColorScheme(
         primary = RelaxBlue,
         onPrimary = Color.White,
@@ -248,7 +248,7 @@ private fun BFScannerApp() {
         surfaceVariant = Color(0xFFE3ECF5),
         onSurface = Color(0xFF132030),
         onSurfaceVariant = Color(0xFF586E87),
-        error = SoftCoral
+        error = SoftAmber
     )
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

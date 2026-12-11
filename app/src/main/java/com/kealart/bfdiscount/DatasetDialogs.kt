@@ -156,7 +156,7 @@ fun DatasetManagerDialog(
                                         Icon(
                                             Icons.Default.Delete,
                                             contentDescription = "Delete ${ds.fileName}",
-                                            tint = MaterialTheme.colorScheme.error
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
