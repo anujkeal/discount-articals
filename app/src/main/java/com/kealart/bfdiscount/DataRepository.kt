@@ -3,7 +3,15 @@ package com.kealart.bfdiscount
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
+
+data class DiscountPricing(
+    val discountedPrice: String? = null,
+    val savings: String? = null,
+    val inferredDiscountBadge: String? = null
+)
 
 data class DiscountItem(
     val ean: String,
@@ -13,8 +21,20 @@ data class DiscountItem(
     val price: String = "",
     val discountText: String = "",
     val sourceLabel: String = "",
-    val isFound: Boolean = true
+    val isFound: Boolean = true,
+    val discountPrice: String = ""
 ) {
+    val pricing: DiscountPricing
+        get() = DiscountCalculator.compute(
+            price = price,
+            discountPrice = discountPrice,
+            codeIndex = codeIndex,
+            discountText = discountText
+        )
+
+    val discountedPrice: String?
+        get() = pricing.discountedPrice
+
     val discount: String
         get() {
             if (discountText.isNotBlank()) return discountText
@@ -25,13 +45,210 @@ data class DiscountItem(
                 3 -> "Flat ₹99"
                 4 -> "90%"
                 5 -> "Buy 3 Get 1"
-                else -> if (price.isNotBlank()) price else "No discount"
+                else -> pricing.inferredDiscountBadge
+                    ?: pricing.discountedPrice
+                    ?: if (price.isNotBlank()) price else "No discount"
             }
         }
 
     val hasDiscount: Boolean
         get() = codeIndex in 0..5 ||
-            (discountText.isNotBlank() && !discountText.equals("no discount", ignoreCase = true))
+            (discountText.isNotBlank() && !discountText.equals("no discount", ignoreCase = true)) ||
+            (discountPrice.isNotBlank() && pricing.discountedPrice != null && pricing.discountedPrice != price)
+
+    val effectiveDiscountLabel: String
+        get() {
+            val base = when {
+                discountText.isNotBlank() -> discountText
+                codeIndex in 0..5 -> discount
+                else -> pricing.inferredDiscountBadge ?: ""
+            }
+            if (base.isBlank()) return ""
+            return if (base.trimEnd().endsWith("%")) "${base.trim()} off" else base
+        }
+
+    val badgePercent: String?
+        get() {
+            val base = when {
+                discountText.isNotBlank() -> discountText
+                codeIndex in 0..5 -> discount
+                else -> pricing.inferredDiscountBadge ?: ""
+            }
+            return PERCENT_REGEX.find(base)?.let { "${it.groupValues[1]}%" }
+        }
+
+    companion object {
+        private val PERCENT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*%""")
+    }
+}
+
+private object DiscountCalculator {
+    private data class MoneyValue(val symbol: String, val amount: BigDecimal)
+
+    private val percentRegex = Regex("""(-?\d+(?:\.\d+)?)\s*%""")
+    private val percentWordRegex = Regex("""(-?\d+(?:\.\d+)?)\s*(?:percent|pct)\b""", RegexOption.IGNORE_CASE)
+    private val multiBuyCodeRegex = Regex("""\bb\d+g\d+\b""", RegexOption.IGNORE_CASE)
+    private val plusDealRegex = Regex("""\b\d+\s*\+\s*\d+\b""")
+    private val amountRegex = Regex("""(\d+(?:,\d{3})*(?:\.\d+)?)""")
+
+    fun compute(
+        price: String,
+        discountPrice: String,
+        codeIndex: Int,
+        discountText: String
+    ): DiscountPricing {
+        val mrp = parseMoney(price)
+
+        if (discountPrice.isNotBlank()) {
+            val explicit = parseMoney(discountPrice)
+            if (explicit != null) {
+                val formattedExplicit = formatMoney(explicit.symbol, explicit.amount)
+                if (mrp != null && mrp.amount > explicit.amount) {
+                    val savingsAmount = mrp.amount.subtract(explicit.amount)
+                    val savingsStr = formatMoney(mrp.symbol, savingsAmount)
+                    val inferredBadge = if (mrp.amount > BigDecimal.ZERO) {
+                        val pct = savingsAmount.multiply(BigDecimal(100))
+                            .divide(mrp.amount, 0, RoundingMode.HALF_UP)
+                            .toInt()
+                        if (pct in 1..99) "$pct%" else "Save $savingsStr"
+                    } else null
+                    return DiscountPricing(
+                        discountedPrice = formattedExplicit,
+                        savings = savingsStr,
+                        inferredDiscountBadge = inferredBadge
+                    )
+                }
+                if (mrp != null && mrp.amount.compareTo(explicit.amount) == 0) {
+                    return DiscountPricing()
+                }
+                return DiscountPricing(discountedPrice = formattedExplicit)
+            }
+            return DiscountPricing(discountedPrice = discountPrice.trim())
+        }
+
+        val rawDiscount = discountText.trim()
+        if (rawDiscount.isEmpty()) {
+            return when (codeIndex) {
+                0 -> applyPercent(mrp, BigDecimal(70))
+                1 -> applyPercent(mrp, BigDecimal(50))
+                2 -> applyPercent(mrp, BigDecimal(80))
+                3 -> applyFlatPrice(mrp, "₹", BigDecimal(99))
+                4 -> applyPercent(mrp, BigDecimal(90))
+                else -> DiscountPricing()
+            }
+        }
+
+        val lower = rawDiscount.lowercase(Locale.ROOT)
+        if (lower == "no discount" || lower == "none" || lower == "0" || lower == "0%" || lower == "-") {
+            return DiscountPricing()
+        }
+
+        if (lower.contains("buy ") || lower.contains("bogo") ||
+            multiBuyCodeRegex.containsMatchIn(lower) || plusDealRegex.containsMatchIn(lower)
+        ) {
+            return DiscountPricing()
+        }
+
+        val pctMatch = percentRegex.find(rawDiscount) ?: percentWordRegex.find(rawDiscount)
+        if (pctMatch != null) {
+            val pct = pctMatch.groupValues[1].toBigDecimalOrNull()?.abs()
+            if (pct != null && pct > BigDecimal.ZERO && pct <= BigDecimal(100)) {
+                return applyPercent(mrp, pct)
+            }
+        }
+
+        val isAmountOff = lower.contains("off") || lower.contains("save") ||
+            lower.contains("discount") || lower.contains("disc") ||
+            lower.contains("less") || lower.contains("deduct") ||
+            rawDiscount.startsWith("-")
+        if (isAmountOff) {
+            val amount = extractNumber(rawDiscount)
+            if (amount != null && amount > BigDecimal.ZERO && mrp != null) {
+                val actualOff = amount.min(mrp.amount)
+                val finalAmount = mrp.amount.subtract(actualOff).max(BigDecimal.ZERO)
+                return DiscountPricing(
+                    discountedPrice = formatMoney(mrp.symbol, finalAmount),
+                    savings = formatMoney(mrp.symbol, actualOff)
+                )
+            }
+            return DiscountPricing()
+        }
+
+        val isFlatPrice = lower.contains("flat") || lower.contains("only") ||
+            lower.contains("fixed") || lower.contains("fix") || lower.contains("@")
+        if (isFlatPrice) {
+            val flatAmount = extractNumber(rawDiscount)
+            if (flatAmount != null && flatAmount >= BigDecimal.ZERO) {
+                val symbol = detectSymbol(rawDiscount) ?: mrp?.symbol ?: "₹"
+                return applyFlatPrice(mrp, symbol, flatAmount)
+            }
+        }
+
+        return when (codeIndex) {
+            0 -> applyPercent(mrp, BigDecimal(70))
+            1 -> applyPercent(mrp, BigDecimal(50))
+            2 -> applyPercent(mrp, BigDecimal(80))
+            3 -> applyFlatPrice(mrp, "₹", BigDecimal(99))
+            4 -> applyPercent(mrp, BigDecimal(90))
+            else -> DiscountPricing()
+        }
+    }
+
+    private fun applyPercent(mrp: MoneyValue?, pct: BigDecimal): DiscountPricing {
+        if (mrp == null) return DiscountPricing()
+        val savingsAmount = mrp.amount.multiply(pct)
+            .divide(BigDecimal(100), 2, RoundingMode.HALF_UP)
+            .min(mrp.amount)
+        val finalAmount = mrp.amount.subtract(savingsAmount).max(BigDecimal.ZERO)
+        return DiscountPricing(
+            discountedPrice = formatMoney(mrp.symbol, finalAmount),
+            savings = formatMoney(mrp.symbol, savingsAmount)
+        )
+    }
+
+    private fun applyFlatPrice(mrp: MoneyValue?, symbol: String, flatAmount: BigDecimal): DiscountPricing {
+        val finalPriceStr = formatMoney(symbol, flatAmount)
+        val savingsStr = if (mrp != null && mrp.amount > flatAmount) {
+            formatMoney(mrp.symbol, mrp.amount.subtract(flatAmount))
+        } else null
+        return DiscountPricing(discountedPrice = finalPriceStr, savings = savingsStr)
+    }
+
+    private fun detectSymbol(raw: String): String? = when {
+        raw.contains('₹') -> "₹"
+        raw.contains('$') -> "$"
+        raw.contains('€') -> "€"
+        raw.contains('£') -> "£"
+        else -> null
+    }
+
+    private fun extractNumber(raw: String): BigDecimal? {
+        val match = amountRegex.find(raw) ?: return null
+        return match.groupValues[1].replace(",", "").toBigDecimalOrNull()
+    }
+
+    private fun parseMoney(raw: String): MoneyValue? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val symbol = detectSymbol(trimmed) ?: "₹"
+        val cleaned = trimmed
+            .replace(Regex("[₹$€£,\\s]"), "")
+            .replace(Regex("(?i)(?:rs\\.?|inr)"), "")
+        if (cleaned.isEmpty()) return null
+        val bd = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
+        if (bd < BigDecimal.ZERO) return null
+        return MoneyValue(symbol, bd)
+    }
+
+    private fun formatMoney(symbol: String, amount: BigDecimal): String {
+        if (amount.compareTo(BigDecimal.ZERO) == 0) return "${symbol}0"
+        val rounded = amount.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+        return if (rounded.scale() <= 0) {
+            "$symbol${rounded.toPlainString()}"
+        } else {
+            "$symbol${rounded.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+        }
+    }
 }
 
 data class PrefixResult(val items: List<DiscountItem>, val total: Int)

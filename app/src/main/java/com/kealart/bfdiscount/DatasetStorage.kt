@@ -71,6 +71,7 @@ object DatasetStorage {
                     put(item.name)
                     put(item.price)
                     put(item.discountText)
+                    put(item.discountPrice)
                 }
             )
         }
@@ -120,7 +121,8 @@ object DatasetStorage {
                             name = row.optString(3),
                             price = row.optString(4),
                             discountText = row.optString(5),
-                            sourceLabel = meta.fileName
+                            sourceLabel = meta.fileName,
+                            discountPrice = row.optString(6)
                         )
                     )
                 }

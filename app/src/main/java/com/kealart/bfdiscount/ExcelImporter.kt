@@ -20,7 +20,8 @@ enum class SemanticField(val label: String) {
     ARTICLE("Article No."),
     NAME("Product Name"),
     PRICE("Price / MRP"),
-    DISCOUNT("Discount / Offer")
+    DISCOUNT("Discount / Offer"),
+    DISCOUNT_PRICE("Discount Price")
 }
 
 data class ColumnMapping(
@@ -29,7 +30,8 @@ data class ColumnMapping(
     val articleCol: Int?,
     val nameCol: Int?,
     val priceCol: Int?,
-    val discountCol: Int?
+    val discountCol: Int?,
+    val discountPriceCol: Int? = null
 ) {
     fun colFor(field: SemanticField): Int? = when (field) {
         SemanticField.EAN -> eanCol
@@ -37,6 +39,7 @@ data class ColumnMapping(
         SemanticField.NAME -> nameCol
         SemanticField.PRICE -> priceCol
         SemanticField.DISCOUNT -> discountCol
+        SemanticField.DISCOUNT_PRICE -> discountPriceCol
     }
 
     fun withCol(field: SemanticField, col: Int?): ColumnMapping = when (field) {
@@ -45,6 +48,7 @@ data class ColumnMapping(
         SemanticField.NAME -> copy(nameCol = col)
         SemanticField.PRICE -> copy(priceCol = col)
         SemanticField.DISCOUNT -> copy(discountCol = col)
+        SemanticField.DISCOUNT_PRICE -> copy(discountPriceCol = col)
     }
 
     fun summary(): String {
@@ -54,6 +58,7 @@ data class ColumnMapping(
         if (nameCol != null) parts.add("Name")
         if (priceCol != null) parts.add("Price")
         if (discountCol != null) parts.add("Discount")
+        if (discountPriceCol != null) parts.add("Disc. Price")
         return if (parts.isEmpty()) "No columns mapped" else parts.joinToString(" • ")
     }
 }
@@ -96,12 +101,14 @@ data class ParsedSpreadsheet(
             val rawName = customMapping.nameCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val rawPrice = customMapping.priceCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val rawDiscount = customMapping.discountCol?.let { row.getOrNull(it) }.orEmpty().trim()
+            val rawDiscountPrice = customMapping.discountPriceCol?.let { row.getOrNull(it) }.orEmpty().trim()
 
             val ean = normalizeCode(rawEan)
             val article = normalizeCode(rawArticle)
             if (ean == "0" && article == "0" && rawName.isBlank()) continue
 
             val formattedPrice = formatPrice(rawPrice)
+            val formattedDiscountPrice = formatPrice(rawDiscountPrice)
             val (codeIdx, discText) = parseDiscountValue(rawDiscount)
 
             out.add(
@@ -118,7 +125,8 @@ data class ParsedSpreadsheet(
                     },
                     price = formattedPrice,
                     discountText = discText,
-                    sourceLabel = sourceLabel
+                    sourceLabel = sourceLabel,
+                    discountPrice = formattedDiscountPrice
                 )
             )
         }
@@ -443,10 +451,20 @@ object ColumnMapper {
     private val discountExact = setOf("discount", "disc", "offer", "promo", "promotion", "scheme", "markdown", "off", "deal", "discountcode", "discountpercent")
     private val discountPartial = listOf("discount", "disc", "offer", "promo", "scheme", "markdown", "off", "deal")
 
-    private val allHeaderKeywords = eanPartial + articlePartial + namePartial + pricePartial + discountPartial
+    private val discountPriceExact = setOf(
+        "discountprice", "discountedprice", "discprice", "offerprice", "finalprice",
+        "dealprice", "specialprice", "markdownprice", "afterdiscount", "priceafterdiscount",
+        "netpayable", "payableprice"
+    )
+    private val discountPricePartial = listOf(
+        "discountpric", "discountedpric", "discpric", "offerpric", "finalpric",
+        "dealpric", "specialpric", "markdownpric", "afterdiscount", "netpayable"
+    )
+
+    private val allHeaderKeywords = eanPartial + articlePartial + namePartial + pricePartial + discountPartial + discountPricePartial
 
     fun infer(rows: List<List<String>>, maxCols: Int): ColumnMapping {
-        if (rows.isEmpty() || maxCols == 0) return ColumnMapping(null, null, null, null, null, null)
+        if (rows.isEmpty() || maxCols == 0) return ColumnMapping(null, null, null, null, null, null, null)
 
         val headerIdx = detectHeaderRow(rows)
         val dataStart = (headerIdx ?: -1) + 1
@@ -458,12 +476,18 @@ object ColumnMapper {
         for (col in 0 until maxCols) {
             val headerNorm = headerIdx?.let { normalizeHeader(rows[it].getOrNull(col).orEmpty()) } ?: ""
             val values = sampleRows.mapNotNull { r -> r.getOrNull(col)?.trim()?.takeIf { it.isNotEmpty() } }
+            val isDiscountPriceHeader = headerNorm in discountPriceExact || discountPricePartial.any { headerNorm.contains(it) }
 
             scores[SemanticField.EAN]!![col] = scoreHeader(headerNorm, eanExact, eanPartial) + scoreEanContent(values)
             scores[SemanticField.ARTICLE]!![col] = scoreHeader(headerNorm, articleExact, articlePartial) + scoreArticleContent(values)
             scores[SemanticField.NAME]!![col] = scoreHeader(headerNorm, nameExact, namePartial) + scoreNameContent(values)
-            scores[SemanticField.PRICE]!![col] = scoreHeader(headerNorm, priceExact, pricePartial) + scorePriceContent(values)
-            scores[SemanticField.DISCOUNT]!![col] = scoreHeader(headerNorm, discountExact, discountPartial) + scoreDiscountContent(values)
+            scores[SemanticField.PRICE]!![col] =
+                (if (isDiscountPriceHeader) 0.0 else scoreHeader(headerNorm, priceExact, pricePartial)) + scorePriceContent(values)
+            scores[SemanticField.DISCOUNT]!![col] =
+                (if (isDiscountPriceHeader) 0.0 else scoreHeader(headerNorm, discountExact, discountPartial)) + scoreDiscountContent(values)
+            scores[SemanticField.DISCOUNT_PRICE]!![col] =
+                scoreHeader(headerNorm, discountPriceExact, discountPricePartial) +
+                if (isDiscountPriceHeader) scorePriceContent(values) else 0.0
         }
 
         // Greedy assignment in priority order of confidence
@@ -490,7 +514,8 @@ object ColumnMapper {
             articleCol = result[SemanticField.ARTICLE],
             nameCol = result[SemanticField.NAME],
             priceCol = result[SemanticField.PRICE],
-            discountCol = result[SemanticField.DISCOUNT]
+            discountCol = result[SemanticField.DISCOUNT],
+            discountPriceCol = result[SemanticField.DISCOUNT_PRICE]
         )
     }
 

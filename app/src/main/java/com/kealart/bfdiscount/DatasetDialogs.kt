@@ -233,6 +233,7 @@ fun ImportPreviewDialog(
                                     if (item.article.isNotBlank()) add("Art: ${item.article}")
                                     if (item.price.isNotBlank()) add("Price: ${item.price}")
                                     if (item.discountText.isNotBlank()) add("Disc: ${item.discountText}")
+                                    item.discountedPrice?.let { add("Disc. Price: $it") }
                                 }.joinToString("  •  ")
                                 if (meta.isNotBlank()) {
                                     Text(meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

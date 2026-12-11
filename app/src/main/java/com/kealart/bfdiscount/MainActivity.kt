@@ -57,7 +57,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,6 +88,7 @@ private val MidnightOverlay = Color(0xCC16243A)
 private val MidnightDivider = Color(0xFF2E4360)
 private val MidnightBorder = Color(0xFF7FA6CF)
 private val CoolTextSecondary = Color(0xFFB3C5D9)
+private val MintPrice = Color(0xFF4FD1C5)
 private val DiscountTeal = Color(0xFF0E7C66)
 private val SoftAmber = Color(0xFFB7791F)
 
@@ -440,46 +445,133 @@ private fun CameraScreen(
             shape = RoundedCornerShape(24.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, MidnightBorder)
         ) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
                 Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(MidnightDivider))
                 Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
-                    val headline = when {
-                        readingGallery -> "Scanning photo…"
-                        !galleryError.isNullOrBlank() -> "No barcode found"
-                        activeCount == 0 && scannedValue.isNotBlank() -> "Barcode: $scannedValue"
-                        activeCount == 0 -> "No Excel data uploaded"
-                        item == null -> "Scan or upload a barcode"
-                        !item.isFound -> "Product not found"
-                        item.hasDiscount && item.price.isNotBlank() -> "${item.discount} • ${item.price}"
-                        item.hasDiscount -> "${item.discount} discount"
-                        item.price.isNotBlank() -> "No discount • ${item.price}"
-                        else -> "No discount"
+                    val pricing = if (item != null && item.isFound) item.pricing else null
+                    val discPrice = pricing?.discountedPrice
+                    val savings = pricing?.savings
+                    when {
+                        readingGallery -> {
+                            Text("Scanning photo…", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Reading barcode from selected photo…", color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        !galleryError.isNullOrBlank() -> {
+                            Text("No barcode found", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(galleryError.orEmpty(), color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        activeCount == 0 && scannedValue.isNotBlank() -> {
+                            Text("Barcode: $scannedValue", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Tap the upload icon above to load an Excel/CSV file.", color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        activeCount == 0 -> {
+                            Text("No Excel data uploaded", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Tap the upload icon above to load an Excel/CSV file.", color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        item == null -> {
+                            Text("Scan or upload a barcode", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Use the camera or Gallery button to check discount.", color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        !item.isFound -> {
+                            Text("Product not found", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(scannedValue, color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        discPrice != null -> {
+                            Text(
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(color = MintPrice, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)) {
+                                        append(discPrice)
+                                    }
+                                    if (item.price.isNotBlank() && item.price != discPrice) {
+                                        append("  ")
+                                        withStyle(
+                                            SpanStyle(
+                                                color = CoolTextSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Normal,
+                                                textDecoration = TextDecoration.LineThrough
+                                            )
+                                        ) {
+                                            append(item.price)
+                                        }
+                                    }
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val offerInfo = buildList {
+                                val label = item.effectiveDiscountLabel
+                                if (label.isNotBlank()) add(label)
+                                if (savings != null && !label.contains(savings, ignoreCase = true)) {
+                                    add("Save $savings")
+                                }
+                            }.joinToString("  •  ")
+                            if (offerInfo.isNotBlank()) {
+                                Text(
+                                    offerInfo,
+                                    color = RelaxBlueLight,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                item.name.ifBlank { scannedValue },
+                                color = CoolTextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        else -> {
+                            val headline = when {
+                                item.hasDiscount && item.price.isNotBlank() -> "${item.discount} • ${item.price}"
+                                item.hasDiscount -> "${item.discount} discount"
+                                item.price.isNotBlank() -> "No discount • ${item.price}"
+                                else -> "No discount"
+                            }
+                            Text(
+                                headline,
+                                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                item.name.ifBlank { scannedValue },
+                                color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    val subline = when {
-                        readingGallery -> "Reading barcode from selected photo…"
-                        !galleryError.isNullOrBlank() -> galleryError.orEmpty()
-                        activeCount == 0 && scannedValue.isNotBlank() -> "Tap the upload icon above to load an Excel/CSV file."
-                        activeCount == 0 -> "Tap the upload icon above to load an Excel/CSV file."
-                        item == null -> "Use the camera or Gallery button to check discount."
-                        item.isFound && item.name.isNotBlank() -> item.name
-                        else -> scannedValue
-                    }
-                    Text(
-                        headline,
-                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        subline,
-                        color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
                 }
+                val badgeText = item?.takeIf { it.isFound && it.hasDiscount }?.badgePercent
                 Box(
-                    Modifier.padding(start = 10.dp).width(76.dp).height(92.dp)
+                    Modifier.padding(start = 10.dp).width(80.dp).fillMaxHeight()
                         .background(RelaxBlue, RoundedCornerShape(topStart = 30.dp, bottomStart = 42.dp, topEnd = 22.dp, bottomEnd = 22.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("%", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Black)
+                    if (badgeText != null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                badgeText,
+                                color = Color.White,
+                                fontSize = if (badgeText.length > 4) 18.sp else 21.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                            Text(
+                                "OFF",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text("%", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Black)
+                    }
                 }
             }
         }
@@ -661,20 +753,51 @@ private fun SearchScreen(
 
 @Composable
 private fun SearchResultRow(item: DiscountItem, onClick: () -> Unit) {
+    val pricing = item.pricing
+    val discPrice = pricing.discountedPrice
+    val priceHighlight = if (isSystemInDarkTheme()) MintPrice else DiscountTeal
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Surface(shape = RoundedCornerShape(10.dp), color = if (item.hasDiscount) DiscountTeal.copy(alpha = 0.12f) else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant) {
                 Text(item.discount, Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    color = if (item.hasDiscount) DiscountTeal else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (item.hasDiscount) priceHighlight else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             Column(Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (discPrice != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = priceHighlight, fontWeight = FontWeight.Bold)) {
+                                append(discPrice)
+                            }
+                            if (item.price.isNotBlank() && item.price != discPrice) {
+                                append("  ")
+                                withStyle(
+                                    SpanStyle(
+                                        textDecoration = TextDecoration.LineThrough,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                ) {
+                                    append(item.price)
+                                }
+                            }
+                            pricing.savings?.let { save ->
+                                append("  •  Save $save")
+                            }
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
                 val details = buildList {
                     if (item.ean.isNotBlank()) add("EAN ${item.ean}")
                     if (item.article.isNotBlank()) add("ART ${item.article}")
-                    if (item.hasDiscount && item.price.isNotBlank()) add(item.price)
+                    if (discPrice == null && item.hasDiscount && item.price.isNotBlank()) add(item.price)
                 }.joinToString("  •  ")
                 if (details.isNotBlank()) {
                     Text(details, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
