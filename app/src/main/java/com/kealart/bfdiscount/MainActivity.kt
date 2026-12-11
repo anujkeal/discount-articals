@@ -74,8 +74,18 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-private val Green = Color(0xFF0A7D3B)
-private val Red = Color(0xFFB3261E)
+private val RelaxBlue = Color(0xFF2B6CB0)
+private val RelaxBlueLight = Color(0xFF7CC0F8)
+private val ScanLineBlue = Color(0xFF63B3ED)
+private val MidnightBg = Color(0xFF0C1524)
+private val MidnightSurface = Color(0xFF142136)
+private val MidnightCard = Color(0xFF101B2D)
+private val MidnightOverlay = Color(0xCC16243A)
+private val MidnightDivider = Color(0xFF2E4360)
+private val MidnightBorder = Color(0xFF7FA6CF)
+private val CoolTextSecondary = Color(0xFFB3C5D9)
+private val DiscountTeal = Color(0xFF0E7C66)
+private val SoftCoral = Color(0xFFD1605A)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -221,8 +231,25 @@ private fun BFScannerApp() {
         repository?.let { matches = it.prefix(query, articleMode) }
     }
     val dark = isSystemInDarkTheme()
-    val colors = if (dark) darkColorScheme(primary = Color(0xFF75D99B), background = Color(0xFF101110), surface = Color(0xFF1C1E1C))
-                 else lightColorScheme(primary = Green, background = Color(0xFFF6F6F4), surface = Color.White, onSurface = Color(0xFF1A1A1A), onSurfaceVariant = Color(0xFF70766F))
+    val colors = if (dark) darkColorScheme(
+        primary = RelaxBlueLight,
+        onPrimary = Color(0xFF0A1929),
+        background = MidnightBg,
+        surface = MidnightSurface,
+        surfaceVariant = Color(0xFF1D304D),
+        onSurface = Color(0xFFEAF2FA),
+        onSurfaceVariant = Color(0xFFA4BAD1),
+        error = Color(0xFFF08A8A)
+    ) else lightColorScheme(
+        primary = RelaxBlue,
+        onPrimary = Color.White,
+        background = Color(0xFFF2F6FA),
+        surface = Color.White,
+        surfaceVariant = Color(0xFFE3ECF5),
+        onSurface = Color(0xFF132030),
+        onSurfaceVariant = Color(0xFF586E87),
+        error = SoftCoral
+    )
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (showDatasets) {
@@ -281,7 +308,7 @@ private fun BFScannerApp() {
                     Text("Loading data…", Modifier.padding(top = 76.dp))
                 }
                 loadingError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Could not load data\n$loadingError", color = Red)
+                    Text("Could not load data\n$loadingError", color = MaterialTheme.colorScheme.error)
                 }
                 searchMode -> SearchScreen(query, { query = it }, articleMode, { articleMode = it }, matches,
                     onBack = { searchMode = false }, onPick = { latest = it; scannedValue = it.ean.ifBlank { it.article }; searchMode = false })
@@ -324,31 +351,31 @@ private fun CameraScreen(
     var torchOn by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permission = it; denied = !it }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Column(Modifier.fillMaxSize().background(MidnightBg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
-            Modifier.fillMaxWidth().height(88.dp).background(Color.Black).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(88.dp).background(MidnightBg).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(painterResource(id = R.drawable.ic_launcher), contentDescription = "BF Discount Scanner logo", modifier = Modifier.size(54.dp))
-            Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(54.dp).background(Color(0xFF555555)))
+            Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(54.dp).background(MidnightDivider))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Text("BF Discount Scanner", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
                     if (activeCount > 0) "$activeCount items • Excel/CSV lookup"
                     else "No Excel data • Tap upload to add",
-                    color = Color(0xFFB8B8B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = CoolTextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onOpenDatasets, modifier = Modifier.size(46.dp).background(Color(0xFF111111), RoundedCornerShape(14.dp))) {
+            IconButton(onClick = onOpenDatasets, modifier = Modifier.size(46.dp).background(MidnightSurface, RoundedCornerShape(14.dp))) {
                 Icon(Icons.Default.UploadFile, contentDescription = "Upload Excel data", tint = Color.White, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onSearch, modifier = Modifier.size(46.dp).background(Color(0xFFFF101B), RoundedCornerShape(14.dp))) {
+            IconButton(onClick = onSearch, modifier = Modifier.size(46.dp).background(RelaxBlue, RoundedCornerShape(14.dp))) {
                 Icon(Icons.Default.Search, contentDescription = "Search products", tint = Color.White, modifier = Modifier.size(25.dp))
             }
         }
 
-        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+        Box(Modifier.fillMaxWidth().weight(1f).background(MidnightBg)) {
             if (permission) {
                 CameraPreview(onBarcode = { raw ->
                     if (!readingGallery) {
@@ -365,9 +392,9 @@ private fun CameraScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = { torchOn = !torchOn },
-                            modifier = Modifier.size(58.dp).background(if (torchOn) Color.White else Color(0xCC252525), CircleShape)
+                            modifier = Modifier.size(58.dp).background(if (torchOn) Color.White else MidnightOverlay, CircleShape)
                         ) {
-                            Icon(if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, contentDescription = "Toggle flashlight", tint = if (torchOn) Color.Black else Color.White, modifier = Modifier.size(27.dp))
+                            Icon(if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, contentDescription = "Toggle flashlight", tint = if (torchOn) MidnightBg else Color.White, modifier = Modifier.size(27.dp))
                         }
                         Text("Torch", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
                     }
@@ -375,7 +402,7 @@ private fun CameraScreen(
                         IconButton(
                             onClick = onPickPhoto,
                             enabled = !readingGallery,
-                            modifier = Modifier.size(58.dp).background(Color(0xCC252525), CircleShape)
+                            modifier = Modifier.size(58.dp).background(MidnightOverlay, CircleShape)
                         ) {
                             if (readingGallery) CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
                             else Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan barcode from gallery", tint = Color.White, modifier = Modifier.size(27.dp))
@@ -386,7 +413,7 @@ private fun CameraScreen(
             } else {
                 Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Camera access required", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                    Text("Allow camera access to scan live, or upload a barcode photo from your gallery.", color = Color(0xFFBFC6C0))
+                    Text("Allow camera access to scan live, or upload a barcode photo from your gallery.", color = CoolTextSecondary)
                     Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text(if (denied) "Grant camera permission" else "Enable camera") }
                     OutlinedButton(
                         onClick = onPickPhoto,
@@ -409,13 +436,13 @@ private fun CameraScreen(
 
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp).heightIn(min = 92.dp),
-            color = Color(0xFF050505),
+            color = MidnightCard,
             shape = RoundedCornerShape(24.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD8D8D8))
+            border = androidx.compose.foundation.BorderStroke(1.dp, MidnightBorder)
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
-                Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(Color(0xFF555555)))
+                Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(48.dp).background(MidnightDivider))
                 Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                     val headline = when {
                         readingGallery -> "Scanning photo…"
@@ -444,12 +471,12 @@ private fun CameraScreen(
                     )
                     Text(
                         subline,
-                        color = Color(0xFFBDBDBD), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        color = CoolTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
                 Box(
                     Modifier.padding(start = 10.dp).width(76.dp).height(92.dp)
-                        .background(Color(0xFFFF101B), RoundedCornerShape(topStart = 30.dp, bottomStart = 42.dp, topEnd = 22.dp, bottomEnd = 22.dp)),
+                        .background(RelaxBlue, RoundedCornerShape(topStart = 30.dp, bottomStart = 42.dp, topEnd = 22.dp, bottomEnd = 22.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("%", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Black)
@@ -482,7 +509,7 @@ private fun ScanGuide(modifier: Modifier = Modifier) {
             drawLine(white, androidx.compose.ui.geometry.Offset(x,y), androidx.compose.ui.geometry.Offset(x,y+c*sy), stroke, cap = StrokeCap.Round)
         }
         val y = t + h * progress
-        drawLine(Color(0xFFFF3B30), androidx.compose.ui.geometry.Offset(l+8.dp.toPx(),y), androidx.compose.ui.geometry.Offset(r-8.dp.toPx(),y), 2.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(ScanLineBlue, androidx.compose.ui.geometry.Offset(l+8.dp.toPx(),y), androidx.compose.ui.geometry.Offset(r-8.dp.toPx(),y), 2.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 
@@ -561,7 +588,7 @@ private fun triggerScanFeedback(context: Context) {
 @Composable
 private fun ResultCard(item: DiscountItem?, scannedValue: String, modifier: Modifier = Modifier) {
     val found = item?.hasDiscount == true
-    val accent = if (item == null) MaterialTheme.colorScheme.primary else if (found) Green else Red
+    val accent = if (item == null) MaterialTheme.colorScheme.primary else if (found) DiscountTeal else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(modifier = modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(accent))
@@ -573,13 +600,13 @@ private fun ResultCard(item: DiscountItem?, scannedValue: String, modifier: Modi
                     }
                     Text("Your discount will appear here", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 42.dp, top = 6.dp))
                 } else if (found) {
-                    Text(item.discount, fontSize = 54.sp, lineHeight = 58.sp, fontWeight = FontWeight.Bold, color = Green, maxLines = 1)
+                    Text(item.discount, fontSize = 54.sp, lineHeight = 58.sp, fontWeight = FontWeight.Bold, color = DiscountTeal, maxLines = 1)
                     Text(item.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(8.dp))
                     Text("EAN  " + item.ean, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (item.article.isNotBlank()) Text("ARTICLE  " + item.article, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    Text("No discount", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Red)
+                    Text("No discount", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("EAN  " + (scannedValue.ifBlank { item.ean }), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 }
             }
@@ -636,9 +663,9 @@ private fun SearchScreen(
 private fun SearchResultRow(item: DiscountItem, onClick: () -> Unit) {
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Surface(shape = RoundedCornerShape(10.dp), color = if (item.hasDiscount) Green.copy(alpha = 0.11f) else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Red.copy(alpha = 0.10f)) {
+            Surface(shape = RoundedCornerShape(10.dp), color = if (item.hasDiscount) DiscountTeal.copy(alpha = 0.12f) else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant) {
                 Text(item.discount, Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    color = if (item.hasDiscount) Green else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary else Red,
+                    color = if (item.hasDiscount) DiscountTeal else if (item.price.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             Column(Modifier.weight(1f)) {

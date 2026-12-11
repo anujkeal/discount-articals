@@ -16,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +46,7 @@ fun DatasetManagerDialog(
                         pendingDelete = null
                         onDeleteDataset(target)
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFB3261E))
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) { Text("Delete") }
             },
             dismissButton = {
@@ -96,13 +95,13 @@ fun DatasetManagerDialog(
 
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
-                        color = Color(0xFFB3261E).copy(alpha = 0.12f),
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             errorMessage,
-                            color = Color(0xFFB3261E),
+                            color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -157,7 +156,7 @@ fun DatasetManagerDialog(
                                         Icon(
                                             Icons.Default.Delete,
                                             contentDescription = "Delete ${ds.fileName}",
-                                            tint = Color(0xFFB3261E)
+                                            tint = MaterialTheme.colorScheme.error
                                         )
                                     }
                                 }
